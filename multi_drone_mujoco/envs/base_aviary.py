@@ -98,6 +98,40 @@ DRONE_PARAMS = {
 }
 
 
+# high_perf_drone: fixed rotors (thrust along body +z), source ME231_final_project/params.json.
+# Rotor order: T1(+x,+y) T2(-x,+y) T3(-x,-y) T4(+x,-y).
+# kf: thrust [N] per (rad/s)^2 (25 N/rotor at 1000 rad/s); km = c_tau * kf.
+# torque_allocation maps rotor thrusts [N] -> body torques [Nm].
+DRONE_PARAMS[DroneModel.HIGH_PERF_DRONE] = {
+    "mass": 1.0,
+    "arm_length": 0.15,
+    "thrust2weight_ratio": 4 * 25.0 / (1.0 * 9.81),
+    "ixx": 0.00234624,
+    "iyy": 0.00234624,
+    "izz": 0.00427273,
+    "kf": 2.5e-5,
+    "km": 0.02710317144 * 2.5e-5,
+    "prop_radius": 0.0635,
+    "max_speed_kmh": 100.0,
+    "gnd_eff_coeff": 11.36859,
+    "drag_coeff_xy": 1.0e-3,
+    "drag_coeff_z": 1.2e-3,
+    "dw_coeff_1": 2267.18,  
+    "dw_coeff_2": 0.16,
+    "dw_coeff_3": -0.11,
+    # Collision cylinder (height/radius) around the body: only matters for floor/obstacle
+    # contacts, no effect on flight dynamics.
+    "collision_h": 0.06,
+    "collision_r": 0.2,
+    "collision_z_offset": 0.0,
+    "torque_allocation": np.array([
+        [0.106066017178, 0.106066017178, -0.106066017178, -0.106066017178],
+        [-0.106066017178, 0.106066017178, 0.106066017178, -0.106066017178],
+        [0.02710317144, -0.02710317144, 0.02710317144, -0.02710317144],
+    ]),
+}
+
+
 def _generate_aviary_xml(
     num_drones: int,
     drone_model: DroneModel,
@@ -386,17 +420,22 @@ class BaseAviary(gym.Env):
         self.COLLISION_H = params["collision_h"]
         self.COLLISION_R = params["collision_r"]
         self.COLLISION_Z_OFFSET = params["collision_z_offset"]
+        self.TORQUE_ALLOC = params.get("torque_allocation")
 
         # Derived constants
         self.GRAVITY = self.G * self.M
         self.HOVER_RPM = np.sqrt(self.GRAVITY / (4 * self.KF))
         self.MAX_RPM = np.sqrt((self.THRUST2WEIGHT_RATIO * self.GRAVITY) / (4 * self.KF))
         self.MAX_THRUST = 4 * self.KF * self.MAX_RPM ** 2
-        if drone_model in (DroneModel.CF2X, DroneModel.RACE):
+        if self.TORQUE_ALLOC is not None:
+            self.MAX_XY_TORQUE = float(np.abs(self.TORQUE_ALLOC[0]).sum()) * self.KF * self.MAX_RPM ** 2
+        elif drone_model in (DroneModel.CF2X, DroneModel.RACE):
             self.MAX_XY_TORQUE = (2 * self.L * self.KF * self.MAX_RPM ** 2) / np.sqrt(2)
         else:
             self.MAX_XY_TORQUE = self.L * self.KF * self.MAX_RPM ** 2
         self.MAX_Z_TORQUE = 2 * self.KM * self.MAX_RPM ** 2
+        if self.TORQUE_ALLOC is not None:
+            self.MAX_Z_TORQUE = float(np.abs(self.TORQUE_ALLOC[2]).sum()) * self.KF * self.MAX_RPM ** 2 / 2
         self.GND_EFF_H_CLIP = 0.25 * self.PROP_RADIUS * np.sqrt(
             (15 * self.MAX_RPM ** 2 * self.KF * self.GND_EFF_COEFF) / self.MAX_THRUST
         )
@@ -623,7 +662,9 @@ class BaseAviary(gym.Env):
         total_thrust = np.sum(forces)
 
         # Torques from thrust differences
-        if self.DRONE_MODEL == DroneModel.CF2X or self.DRONE_MODEL == DroneModel.RACE:
+        if self.TORQUE_ALLOC is not None:
+            x_torque, y_torque, z_torque = self.TORQUE_ALLOC @ forces
+        elif self.DRONE_MODEL == DroneModel.CF2X or self.DRONE_MODEL == DroneModel.RACE:
             x_torque = (forces[0] + forces[1] - forces[2] - forces[3]) * (self.L / np.sqrt(2))
             y_torque = (-forces[0] + forces[1] + forces[2] - forces[3]) * (self.L / np.sqrt(2))
         else:  # CF2P
@@ -719,7 +760,9 @@ class BaseAviary(gym.Env):
             z_torques = -z_torques
         z_torque = -z_torques[0] + z_torques[1] - z_torques[2] + z_torques[3]
 
-        if self.DRONE_MODEL in (DroneModel.CF2X, DroneModel.RACE):
+        if self.TORQUE_ALLOC is not None:
+            x_torque, y_torque, z_torque = self.TORQUE_ALLOC @ forces
+        elif self.DRONE_MODEL in (DroneModel.CF2X, DroneModel.RACE):
             x_torque = (forces[0] + forces[1] - forces[2] - forces[3]) * (self.L / np.sqrt(2))
             y_torque = (-forces[0] + forces[1] + forces[2] - forces[3]) * (self.L / np.sqrt(2))
         else:

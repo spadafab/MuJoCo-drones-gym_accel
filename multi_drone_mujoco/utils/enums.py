@@ -8,6 +8,7 @@ class DroneModel(Enum):
     CF2X = "cf2x"       # Crazyflie 2.x in X configuration
     CF2P = "cf2p"       # Crazyflie 2.x in + configuration
     RACE = "race"       # Racing drone (larger, more powerful)
+    HIGH_PERF_DRONE = "high_perf_drone"     # ME231 quad, fixed rotors, params in DRONE_PARAMS
 
 
 class Physics(Enum):
